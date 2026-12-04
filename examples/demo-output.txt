@@ -1,0 +1,51 @@
+== capacity: recall vs stored pairs (d=64, state 64x64, one streaming pass) ==
+pairs  softmax (full cache)     linear (additive)    gated linear a=.99           delta b=1.0           delta b=0.3   LS oracle (ceiling)
+8                     1.000                 1.000                 1.000                 1.000                 1.000                 1.000
+16                    1.000                 1.000                 1.000                 1.000                 1.000                 1.000
+32                    1.000                 1.000                 1.000                 1.000                 1.000                 1.000
+64                    1.000                 1.000                 0.991                 0.909                 0.997                 1.000
+96                    1.000                 0.994                 0.921                 0.708                 0.975                 1.000
+128                   1.000                 0.969                 0.800                 0.530                 0.934                 1.000
+192                   1.000                 0.895                 0.568                 0.360                 0.767                 0.981
+256                   1.000                 0.750                 0.423                 0.264                 0.594                 0.887
+
+== what extra passes buy (training-side diagnostic, not streaming) ==
+the delta rule is an online least-squares solver; passes show convergence vs cycling
+pairs   delta b=1.0 x1 pass  delta b=1.0 x5 passes  delta b=0.5 x5 passes             LS oracle
+128                   0.530                 0.627                 0.956                 1.000
+256                   0.264                 0.266                 0.483                 0.887
+512                   0.132                 0.132                 0.223                 0.399
+
+== overwrite: 48 pairs, then 16 keys rewritten ==
+correct = the new value comes back
+  softmax (full cache)     0.500
+  linear (additive)        0.500
+  gated linear a=.99       0.988
+  delta b=1.0              1.000
+  delta b=0.3              1.000
+
+== context shift: A (40 pairs) -> B (20 rewrites + 20 new) ==
+b_recall = B associations intact; a_leakage = stale A answers still served (lower is better)
+  linear (additive)        b_recall 0.710   a_leakage 1.000
+  gated linear a=.99       b_recall 0.985   a_leakage 0.990
+  delta b=1.0              b_recall 0.990   a_leakage 0.860
+  gated delta + flush      b_recall 0.985   a_leakage 0.000
+
+== block-sparse exact attention (QSA miniature), 256 pairs, blocks of 4 ==
+budget = blocks the indexer may open per query (64 blocks total)
+  budget   1 blocks (  4 tokens)  recall 0.952
+  budget   2 blocks (  8 tokens)  recall 0.985
+  budget   4 blocks ( 16 tokens)  recall 0.995
+  budget   8 blocks ( 32 tokens)  recall 0.998
+  budget  16 blocks ( 64 tokens)  recall 0.998
+  budget  64 blocks (256 tokens)  recall 1.000
+
+== memory accounting (fp32) ==
+  toy recurrent state (64x64): 16 KiB, constant at any length
+  toy KV cache at       256 pairs: 0.1 MiB
+  toy KV cache at     4,096 pairs: 2.0 MiB
+  toy KV cache at 1,000,000 pairs: 488.3 MiB
+  Qwen4-35B-A3B, config arithmetic (not a measurement):
+    30 Gated DeltaNet layers x 32 heads x 128x128 x 4B = 60 MiB, fixed
+    10 sparse-attention layers, BF16 KV: 20 KiB/token -> 20 GiB at 1M tokens
+    same 1M context with full attention in all 40 layers: ~80 GiB BF16
